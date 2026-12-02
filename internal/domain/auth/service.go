@@ -97,7 +97,7 @@ func (s *service) Login(ctx context.Context, req LoginRequest) (*TokenPair, erro
 		return nil, invalid
 	}
 
-	return s.issueSession(ctx, u.ID, u.CompanyID, string(u.Role))
+	return s.issueSession(ctx, s.repo, u.ID, u.CompanyID, string(u.Role))
 }
 
 // dummyPasswordHash é comparado no lugar do hash real quando o e-mail não corresponde a uma conta
@@ -120,41 +120,52 @@ func (s *service) Refresh(ctx context.Context, rawToken string) (*TokenPair, err
 		return nil, invalid
 	}
 
-	rt, err := s.repo.FindRefreshTokenByHash(ctx, hashToken(rawToken))
+	var pair *TokenPair
+	invalidSession := false
+	err := s.withTx(ctx, func(db database.DB) error {
+		repo := NewRepository(db)
+		// O lock impede duas renovações de aceitarem o mesmo token. A inserção
+		// do sucessor e a revogação do anterior fazem commit ou rollback juntas.
+		rt, err := repo.FindRefreshTokenByHash(ctx, hashToken(rawToken))
+		if err != nil {
+			return apperror.Internal("falha ao validar sessão")
+		}
+		if rt == nil {
+			invalidSession = true
+			return nil
+		}
+		if rt.RevokedAt != nil {
+			if err := repo.RevokeAllForUser(ctx, rt.UserID); err != nil {
+				return apperror.Internal("falha ao revogar sessão")
+			}
+			// Retornar o 401 só DEPOIS do commit: devolvê-lo aqui desfaria a
+			// revogação que deve persistir quando há reuso.
+			invalidSession = true
+			return nil
+		}
+		if !time.Now().Before(rt.ExpiresAt) {
+			invalidSession = true
+			return nil
+		}
+		u, err := user.NewRepository(db).FindByID(ctx, rt.UserID)
+		if err != nil {
+			return apperror.Internal("falha ao buscar usuário")
+		}
+		if u == nil || !u.IsActive {
+			invalidSession = true
+			return nil
+		}
+		pair, err = s.issueSession(ctx, repo, u.ID, u.CompanyID, string(u.Role))
+		if err != nil {
+			return err
+		}
+		return repo.RevokeRefreshToken(ctx, rt.TokenHash)
+	})
 	if err != nil {
-		return nil, apperror.Internal("falha ao validar sessão")
-	}
-	if rt == nil {
-		return nil, invalid
-	}
-	if rt.RevokedAt != nil {
-		// Token já revogado (rotacionado ou deslogado) sendo reapresentado —
-		// não é um erro de usuário, é sinal de token duplicado/roubado.
-		// Resposta é a mesma 401 genérica; a diferença é só o efeito colateral.
-		_ = s.repo.RevokeAllForUser(ctx, rt.UserID)
-		return nil, invalid
-	}
-	if time.Now().After(rt.ExpiresAt) {
-		return nil, invalid
-	}
-
-	u, err := s.users.FindByID(ctx, rt.UserID)
-	if err != nil {
-		return nil, apperror.Internal("falha ao buscar usuário")
-	}
-	if u == nil || !u.IsActive {
-		return nil, invalid
-	}
-
-	pair, err := s.issueSession(ctx, u.ID, u.CompanyID, string(u.Role))
-	if err != nil {
-		return nil, err
-	}
-	// Grava o token novo ANTES de revogar o antigo: se a gravação falhar, o
-	// antigo continua válido e o cliente pode tentar de novo — a ordem
-	// inversa arriscaria travar o usuário fora por um erro transiente.
-	if err := s.repo.RevokeRefreshToken(ctx, rt.TokenHash); err != nil {
 		return nil, apperror.Internal("falha ao rotacionar sessão")
+	}
+	if invalidSession {
+		return nil, invalid
 	}
 	return pair, nil
 }
@@ -257,35 +268,38 @@ func (s *service) RequestPasswordReset(ctx context.Context, email string) (strin
 func (s *service) ConfirmPasswordReset(ctx context.Context, rawToken, newPassword string) error {
 	invalid := apperror.Unauthorized("link inválido ou expirado")
 
-	rt, err := s.repo.FindPasswordResetTokenByHash(ctx, hashToken(rawToken))
-	if err != nil {
-		return apperror.Internal("falha ao validar link")
-	}
-	if rt == nil || rt.UsedAt != nil || time.Now().After(rt.ExpiresAt) {
-		return invalid
-	}
-
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
 		return apperror.Internal("falha ao processar senha")
 	}
-	if err := s.users.UpdatePasswordHash(ctx, rt.UserID, string(hash)); err != nil {
-		return apperror.Internal("falha ao atualizar senha")
-	}
-	if err := s.repo.MarkPasswordResetTokenUsed(ctx, rt.ID); err != nil {
-		return apperror.Internal("falha ao atualizar senha")
-	}
-	// Redefinir a senha derruba todas as sessões ativas — mesmo efeito de "sair de todos os
-	// dispositivos" já usado quando um refresh token roubado é detectado.
-	_ = s.repo.RevokeAllForUser(ctx, rt.UserID)
-
-	return nil
+	return s.withTx(ctx, func(db database.DB) error {
+		repo := NewRepository(db)
+		rt, err := repo.FindPasswordResetTokenByHash(ctx, hashToken(rawToken))
+		if err != nil {
+			return apperror.Internal("falha ao validar link")
+		}
+		if rt == nil || rt.UsedAt != nil || !time.Now().Before(rt.ExpiresAt) {
+			return invalid
+		}
+		if err := user.NewRepository(db).UpdatePasswordHash(ctx, rt.UserID, string(hash)); err != nil {
+			return apperror.Internal("falha ao atualizar senha")
+		}
+		if err := repo.MarkPasswordResetTokenUsed(ctx, rt.ID); err != nil {
+			return apperror.Internal("falha ao atualizar senha")
+		}
+		// Refreshes são revogados atomicamente. JWTs já emitidos ainda podem
+		// valer por até 15 minutos (não há blacklist de access tokens).
+		if err := repo.RevokeAllForUser(ctx, rt.UserID); err != nil {
+			return apperror.Internal("falha ao revogar sessões")
+		}
+		return nil
+	})
 }
 
 // issueSession emite o par access+refresh de um usuário já autenticado —
 // compartilhado por Login (senha verificada) e Refresh (refresh token
 // verificado), as duas únicas formas de uma sessão nascer/renovar.
-func (s *service) issueSession(ctx context.Context, userID, companyID, role string) (*TokenPair, error) {
+func (s *service) issueSession(ctx context.Context, repo Repository, userID, companyID, role string) (*TokenPair, error) {
 	accessToken, err := token.Issue(s.jwtSecret, token.Claims{
 		UserID:    userID,
 		CompanyID: companyID,
@@ -300,7 +314,7 @@ func (s *service) issueSession(ctx context.Context, userID, companyID, role stri
 		return nil, apperror.Internal("falha ao emitir refresh token")
 	}
 	expiresAt := time.Now().Add(refreshTokenTTL)
-	if err := s.repo.StoreRefreshToken(ctx, userID, refreshHash, expiresAt); err != nil {
+	if err := repo.StoreRefreshToken(ctx, userID, refreshHash, expiresAt); err != nil {
 		return nil, apperror.Internal("falha ao registrar sessão")
 	}
 
