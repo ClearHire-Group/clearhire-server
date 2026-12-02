@@ -305,14 +305,23 @@ hora, então não há "sugestão dispensada" nem card obsoleto.
 
 ---
 
-## Ainda não implementado
+## Limitações e rotas implementadas adicionais
 
-Rota registrada e respondendo `501 não implementado` (sem lógica por trás):
+Rotas registradas que respondem `501 não implementado`:
 
 | Endpoint | Seria |
 |---|---|
-| `POST /auth/invitations/:token/accept` | segundo RH aceita convite e define senha |
-| `GET /users/:id` · `PATCH /users/:id` · `DELETE /users/:id` | perfil de RH / desativar assento |
+| `GET /talents/search` | busca em linguagem natural |
+| `GET /talents/:id/similar` | perfis similares |
+
+Já estão implementados `POST /auth/invitations/:token/accept`, `GET /users`,
+`GET/PATCH /users/me`, criação/reenvio/cancelamento de convites e `DELETE /users/:id`.
+Gestão exige owner; desativação exige confirmar a senha. O perfil editável é o próprio usuário,
+não `GET/PATCH /users/:id` (essas rotas genéricas não estão registradas).
+
+Notificações não têm rota nesta versão. Sourcing possui telas/contratos de protótipo, mas a
+implementação HTTP do frontend informa indisponibilidade e não há handlers correspondentes
+registrados no backend. Isso é distinto do cadastro manual de talentos, que funciona.
 
 `GET /candidates/:id`, `POST /candidates/:id/decisions` e `POST /candidates/:id/assessment` já
 estão implementados (a lista acima estava desatualizada) — o segundo é documentado na seção

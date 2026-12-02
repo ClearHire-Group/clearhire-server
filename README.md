@@ -64,7 +64,7 @@ migrations/               → schema.sql versionado
 ```
 
 Os domínios possuem implementação funcional e testes. Busca em linguagem natural,
-perfis similares e notificações continuam pendentes; consulte `docs/API.md` e
+perfis similares, notificações e persistência de sourcing continuam pendentes; consulte `docs/API.md` e
 o relatório de auditoria no repositório `clearhire-documents` para limites atuais.
 
 ## Multi-tenancy — a regra que não pode furar
