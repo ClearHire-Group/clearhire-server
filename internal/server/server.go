@@ -4,6 +4,7 @@
 package server
 
 import (
+	"io"
 	"strings"
 	"time"
 
@@ -16,6 +17,15 @@ import (
 
 	"github.com/ClearHire-Group/clearhire-server/internal/config"
 )
+
+// URLs de reset/convite contêm credenciais de uso único. O access log guarda
+// método, status e duração, sem path/query, cookies, cabeçalhos ou corpo.
+func requestLogger(output io.Writer) fiber.Handler {
+	return logger.New(logger.Config{
+		Format: "${time} | ${status} | ${latency} | ${method}\n",
+		Output: output,
+	})
+}
 
 func New(cfg *config.Config) *fiber.App {
 	app := fiber.New(fiber.Config{
@@ -59,7 +69,7 @@ func New(cfg *config.Config) *fiber.App {
 			return strings.HasPrefix(c.Path(), "/api/v1/auth")
 		},
 	}))
-	app.Use(logger.New())
+	app.Use(requestLogger(nil))
 	// Headers de resposta padrão (X-Content-Type-Options, X-Frame-Options, HSTS quando servido
 	// por HTTPS, etc.) — API pura em JSON não tem muita superfície de HTML/frame pra proteger,
 	// mas são de graça e fecham um gap real (achado num pentest: nenhum header de segurança
