@@ -35,6 +35,7 @@ type PasswordResetToken struct {
 type Repository interface {
 	StoreRefreshToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error
 	RevokeRefreshToken(ctx context.Context, tokenHash string) error
+	// FindRefreshTokenByHash bloqueia a linha até o fim da transação de rotação.
 	FindRefreshTokenByHash(ctx context.Context, tokenHash string) (*RefreshToken, error)
 	// RevokeAllForUser mata toda a família de refresh tokens de um usuário —
 	// usado quando um token já revogado é reapresentado (reuso = sinal de
@@ -42,6 +43,7 @@ type Repository interface {
 	RevokeAllForUser(ctx context.Context, userID string) error
 
 	CreatePasswordResetToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error
+	// FindPasswordResetTokenByHash deve participar da transação que consome o token.
 	FindPasswordResetTokenByHash(ctx context.Context, tokenHash string) (*PasswordResetToken, error)
 	MarkPasswordResetTokenUsed(ctx context.Context, id string) error
 	// InvalidatePendingPasswordResetTokens marca como usado qualquer token de reset ainda não
@@ -74,7 +76,7 @@ func (r *postgresRepository) RevokeRefreshToken(ctx context.Context, tokenHash s
 func (r *postgresRepository) FindRefreshTokenByHash(ctx context.Context, tokenHash string) (*RefreshToken, error) {
 	row := r.db.QueryRow(ctx, `
 		select id, user_id, token_hash, expires_at, revoked_at
-		from refresh_tokens where token_hash = $1
+		from refresh_tokens where token_hash = $1 for update
 	`, tokenHash)
 	var rt RefreshToken
 	err := row.Scan(&rt.ID, &rt.UserID, &rt.TokenHash, &rt.ExpiresAt, &rt.RevokedAt)
@@ -103,7 +105,7 @@ func (r *postgresRepository) CreatePasswordResetToken(ctx context.Context, userI
 func (r *postgresRepository) FindPasswordResetTokenByHash(ctx context.Context, tokenHash string) (*PasswordResetToken, error) {
 	row := r.db.QueryRow(ctx, `
 		select id, user_id, token_hash, expires_at, used_at
-		from password_reset_tokens where token_hash = $1
+		from password_reset_tokens where token_hash = $1 for update
 	`, tokenHash)
 	var t PasswordResetToken
 	err := row.Scan(&t.ID, &t.UserID, &t.TokenHash, &t.ExpiresAt, &t.UsedAt)

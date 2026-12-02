@@ -159,8 +159,11 @@ func (h *Handler) SubmitApplication(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return response.Err(c, fiber.StatusBadRequest, "payload inválido")
 	}
+	if req.Honeypot != "" {
+		return response.OK(c, nil)
+	}
 	// Primeiro as regras por campo, que dizem ao formulário O QUE está errado; a validação por tags
-	// depois só pega o que o formulário nunca manda (modo inválido, honeypot, experiência via API).
+	// depois só pega o que o formulário nunca manda (modo inválido, experiência via API).
 	if errs := req.normalizeAndValidate(); len(errs) > 0 {
 		return response.ErrFields(c, fiber.StatusBadRequest, formErrorMessage, errs)
 	}
@@ -187,6 +190,9 @@ func (h *Handler) SubmitResumeFile(c *fiber.Ctx) error {
 
 	form := ResumeFileForm{Name: c.FormValue("name"), Email: c.FormValue("email"), Consent: c.FormValue("consent") == "true"}
 	honeypot := c.FormValue("website")
+	if honeypot != "" {
+		return response.OK(c, nil)
+	}
 
 	// Todos os erros de uma vez — os de texto e o do arquivo —, para a pessoa não corrigir um campo,
 	// reenviar o PDF e só então descobrir o próximo.
