@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -197,6 +198,9 @@ func (s *service) Update(ctx context.Context, companyID, id string, req UpdateCa
 	if c == nil {
 		return nil, apperror.NotFound("campanha não encontrada")
 	}
+	if c.AcceptsPublicApplications && strings.TrimSpace(req.Description) == "" {
+		return nil, apperror.BadRequest("desative o link público antes de apagar a descrição da vaga")
+	}
 
 	in := UpdateDetailsInput{
 		Title:            req.Title,
@@ -211,6 +215,10 @@ func (s *service) Update(ctx context.Context, companyID, id string, req UpdateCa
 		Seniority:        req.Seniority,
 	}
 	if err := s.repo.UpdateDetails(ctx, companyID, id, in); err != nil {
+		var appErr *apperror.AppError
+		if errors.As(err, &appErr) {
+			return nil, appErr
+		}
 		return nil, apperror.Internal("falha ao atualizar campanha")
 	}
 
@@ -357,6 +365,10 @@ func (s *service) SetPublicApplicationsEnabled(ctx context.Context, companyID, i
 	}
 
 	if err := s.repo.SetPublicApplicationsEnabled(ctx, companyID, id, enabled); err != nil {
+		var appErr *apperror.AppError
+		if errors.As(err, &appErr) {
+			return nil, appErr
+		}
 		return nil, apperror.Internal("falha ao atualizar link de candidatura")
 	}
 	c.AcceptsPublicApplications = enabled

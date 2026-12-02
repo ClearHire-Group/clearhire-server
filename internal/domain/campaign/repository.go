@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ClearHire-Group/clearhire-server/internal/database"
+	"github.com/ClearHire-Group/clearhire-server/pkg/apperror"
 )
 
 type Repository interface {
@@ -251,10 +252,14 @@ func (r *postgresRepository) SetStatus(ctx context.Context, companyID, id string
 }
 
 func (r *postgresRepository) SetPublicApplicationsEnabled(ctx context.Context, companyID, id string, enabled bool) error {
-	_, err := r.db.Exec(ctx, `
+	tag, err := r.db.Exec(ctx, `
 		update campaigns set accepts_public_applications = $3
 		where id = $1 and company_id = $2 and deleted_at is null
+		and (not $3::boolean or nullif(btrim(description), '') is not null)
 	`, id, companyID, enabled)
+	if err == nil && tag.RowsAffected() == 0 {
+		return apperror.BadRequest("preencha a descrição da vaga antes de gerar o link de candidatura")
+	}
 	return err
 }
 
@@ -274,15 +279,19 @@ type UpdateDetailsInput struct {
 }
 
 func (r *postgresRepository) UpdateDetails(ctx context.Context, companyID, id string, in UpdateDetailsInput) error {
-	_, err := r.db.Exec(ctx, `
+	tag, err := r.db.Exec(ctx, `
 		update campaigns
 		set title = $3, description = nullif($4, ''), responsibilities = nullif($5, ''),
 		    requirements = nullif($6, ''), benefits = nullif($7, ''),
 		    city = nullif($8, ''), state = nullif($9, ''),
 		    modality = $10, contract_type = $11, seniority = $12
 		where id = $1 and company_id = $2 and deleted_at is null
+		and (not accepts_public_applications or nullif(btrim($4::text), '') is not null)
 	`, id, companyID, in.Title, in.Description, in.Responsibilities, in.Requirements, in.Benefits,
 		in.City, in.State, in.Modality, in.ContractType, in.Seniority)
+	if err == nil && tag.RowsAffected() == 0 {
+		return apperror.BadRequest("desative o link público antes de apagar a descrição da vaga")
+	}
 	return err
 }
 

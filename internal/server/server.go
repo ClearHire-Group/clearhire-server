@@ -4,6 +4,8 @@
 package server
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -15,11 +17,42 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/ClearHire-Group/clearhire-server/internal/config"
+	"github.com/ClearHire-Group/clearhire-server/pkg/response"
 )
+
+// URLs de reset/convite contêm credenciais de uso único. O access log guarda
+// método, status e duração, sem path/query, cookies, cabeçalhos ou corpo.
+func requestLogger(output io.Writer) fiber.Handler {
+	return logger.New(logger.Config{
+		Format: "${time} | ${status} | ${latency} | ${method}\n",
+		Output: output,
+	})
+}
 
 func New(cfg *config.Config) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName: "clearhire-server",
+		ErrorHandler: func(c *fiber.Ctx, err error) error {
+			code := fiber.StatusInternalServerError
+			var httpErr *fiber.Error
+			if errors.As(err, &httpErr) {
+				code = httpErr.Code
+			}
+			message := "erro interno"
+			switch code {
+			case fiber.StatusNotFound:
+				message = "rota não encontrada"
+			case fiber.StatusMethodNotAllowed:
+				message = "método não permitido"
+			case fiber.StatusRequestEntityTooLarge:
+				message = "requisição excede o limite de tamanho"
+			case fiber.StatusUnauthorized:
+				message = "sessão inválida ou expirada"
+			case fiber.StatusBadRequest:
+				message = "requisição inválida"
+			}
+			return response.Err(c, code, message)
+		},
 		// Corta o corpo da requisição antes mesmo de tentar parsear/validar — barata contra payload
 		// gigante de propósito. Fiber não tem um jeito limpo de sobrescrever isto por rota (o
 		// limite é aplicado no nível do fasthttp, antes do roteamento), então o teto é global:
@@ -59,7 +92,7 @@ func New(cfg *config.Config) *fiber.App {
 			return strings.HasPrefix(c.Path(), "/api/v1/auth")
 		},
 	}))
-	app.Use(logger.New())
+	app.Use(requestLogger(nil))
 	// Headers de resposta padrão (X-Content-Type-Options, X-Frame-Options, HSTS quando servido
 	// por HTTPS, etc.) — API pura em JSON não tem muita superfície de HTML/frame pra proteger,
 	// mas são de graça e fecham um gap real (achado num pentest: nenhum header de segurança

@@ -344,6 +344,8 @@ func reject(ctx context.Context, repo Repository, feed activity.Repository, comp
 	return &DecideResult{TalentID: talentIDPtr}, nil
 }
 
+const publicApplicationBlockedMessage = "Não foi possível registrar a candidatura com este e-mail. Entre em contato com a equipe da vaga."
+
 func (s *service) RegisterPublicApplication(ctx context.Context, campaignID string, in PublicApplicationInput) error {
 	if !in.Consent {
 		return apperror.BadRequestField("consent", consentRequiredMessage)
@@ -362,6 +364,13 @@ func (s *service) RegisterPublicApplication(ctx context.Context, campaignID stri
 	}
 	if ref == nil {
 		return apperror.NotFound("vaga não encontrada")
+	}
+	blocked, err := s.repo.PublicApplicationBlocked(ctx, ref.CompanyID, in.Email)
+	if err != nil {
+		return apperror.Internal("falha ao verificar candidatura")
+	}
+	if blocked {
+		return apperror.BadRequestField("email", publicApplicationBlockedMessage)
 	}
 
 	if in.Name == "" {
@@ -407,6 +416,10 @@ func (s *service) RegisterPublicApplication(ctx context.Context, campaignID stri
 			Origin: "candidatura_publica", LegalBasis: "consentimento", ConsentState: "consentido",
 		})
 		if err != nil {
+			var appErr *apperror.AppError
+			if errors.As(err, &appErr) {
+				return appErr
+			}
 			return apperror.Internal("falha ao registrar talento")
 		}
 

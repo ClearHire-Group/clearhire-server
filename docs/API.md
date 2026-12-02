@@ -10,8 +10,9 @@ envelope (`pkg/response`):
 
 ## Autenticação
 
-A API é multi-tenant: todo endpoint fora de `/auth` e `POST /companies` exige
-um access token válido, enviado como:
+A API é multi-tenant: as rotas protegidas exigem um access token válido,
+enviado como abaixo. São públicas as rotas de `/auth`, `POST /companies` e
+`/public/campaigns/:id` (vaga e candidatura):
 
 ```
 Authorization: Bearer <accessToken>
@@ -19,9 +20,17 @@ Authorization: Bearer <accessToken>
 
 O token carrega `userID`, `companyID` e `role` — é dali que todo dado
 retornado é escopado, nunca de um parâmetro da URL ou do corpo da requisição.
-Token expira em 15 minutos; não existe endpoint de refresh ainda (o
-`refreshToken` devolvido no login é persistido, mas nada troca ele por um
-access token novo por enquanto — ver "Ainda não implementado").
+O access token expira em 15 minutos. O refresh token é opaco, dura até 30 dias e
+fica somente no cookie HttpOnly `refreshToken`, com Path `/api/v1/auth`, SameSite=Lax
+e Secure fora de development. O banco guarda apenas seu hash. Login e refresh
+devolvem somente `accessToken` no corpo; o cliente deve enviar o cookie nas chamadas.
+
+`POST /auth/refresh` rotaciona o refresh token em transação e retorna o novo access token.
+Reusar um refresh revogado responde 401 e revoga todos os refreshes do usuário.
+`POST /auth/logout` revoga o refresh recebido e apaga o cookie, respondendo 200.
+A redefinição de senha também revoga todos os refreshes; JWTs já emitidos podem
+continuar válidos por até 15 minutos. Desativação de usuário é verificada a cada requisição.
+Para navegador, use a mesma origem por proxy, como nos arquivos de configuração do projeto.
 
 ---
 
@@ -70,7 +79,7 @@ documento precisa mudar junto.
 
 ### `POST /auth/login` — autenticar
 
-Público. Devolve um par de tokens.
+Público. Devolve o access token no corpo e o refresh token em cookie HttpOnly.
 
 **Request**
 ```json
@@ -82,8 +91,7 @@ Público. Devolve um par de tokens.
 {
   "success": true,
   "data": {
-    "accessToken": "eyJ...",
-    "refreshToken": "a1b2c3..."
+    "accessToken": "eyJ..."
   }
 }
 ```
@@ -297,14 +305,23 @@ hora, então não há "sugestão dispensada" nem card obsoleto.
 
 ---
 
-## Ainda não implementado
+## Limitações e rotas implementadas adicionais
 
-Rota registrada e respondendo `501 não implementado` (sem lógica por trás):
+Rotas registradas que respondem `501 não implementado`:
 
 | Endpoint | Seria |
 |---|---|
-| `POST /auth/invitations/:token/accept` | segundo RH aceita convite e define senha |
-| `GET /users/:id` · `PATCH /users/:id` · `DELETE /users/:id` | perfil de RH / desativar assento |
+| `GET /talents/search` | busca em linguagem natural |
+| `GET /talents/:id/similar` | perfis similares |
+
+Já estão implementados `POST /auth/invitations/:token/accept`, `GET /users`,
+`GET/PATCH /users/me`, criação/reenvio/cancelamento de convites e `DELETE /users/:id`.
+Gestão exige owner; desativação exige confirmar a senha. O perfil editável é o próprio usuário,
+não `GET/PATCH /users/:id` (essas rotas genéricas não estão registradas).
+
+Notificações não têm rota nesta versão. Sourcing possui telas/contratos de protótipo, mas a
+implementação HTTP do frontend informa indisponibilidade e não há handlers correspondentes
+registrados no backend. Isso é distinto do cadastro manual de talentos, que funciona.
 
 `GET /candidates/:id`, `POST /candidates/:id/decisions` e `POST /candidates/:id/assessment` já
 estão implementados (a lista acima estava desatualizada) — o segundo é documentado na seção
