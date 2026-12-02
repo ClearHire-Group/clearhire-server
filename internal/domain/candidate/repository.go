@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ClearHire-Group/clearhire-server/internal/database"
+	"github.com/ClearHire-Group/clearhire-server/pkg/apperror"
 	"github.com/ClearHire-Group/clearhire-server/pkg/llm"
 )
 
@@ -107,6 +108,7 @@ type Repository interface {
 	// FindExistingApplication detecta candidatura duplicada — mesma campanha, mesmo e-mail
 	// (citext, comparação já é case-insensitive).
 	FindExistingApplication(ctx context.Context, campaignID, email string) (bool, error)
+	PublicApplicationBlocked(ctx context.Context, companyID, email string) (bool, error)
 	// FindCachedExtraction devolve nil, nil quando não há extração salva para este conteúdo —
 	// "não tem" é caminho normal aqui, não erro. Ver migrations/0007.
 	FindCachedExtraction(ctx context.Context, companyID, fingerprint string) (*llm.ExtractedProfile, error)
@@ -816,6 +818,16 @@ func (r *postgresRepository) FindExistingApplication(ctx context.Context, campai
 	return exists, err
 }
 
+// Um formulário anônimo não comprova a titularidade do e-mail e não pode
+// revogar uma oposição registrada anteriormente pela pessoa.
+func (r *postgresRepository) PublicApplicationBlocked(ctx context.Context, companyID, email string) (bool, error) {
+	var blocked bool
+	err := r.db.QueryRow(ctx, `select exists(select 1 from talents
+		where company_id=$1 and email=$2 and deleted_at is null
+		and consent_state='oposicao_exclusao')`, companyID, email).Scan(&blocked)
+	return blocked, err
+}
+
 func (r *postgresRepository) FindCachedExtraction(ctx context.Context, companyID, fingerprint string) (*llm.ExtractedProfile, error) {
 	var raw []byte
 	err := r.db.QueryRow(ctx, `
@@ -884,12 +896,16 @@ func (r *postgresRepository) UpsertTalentFromPublicApplication(ctx context.Conte
 			consent_state         = excluded.consent_state,
 			consent_date          = excluded.consent_date,
 			profile_reviewed_at   = now()
+		where talents.consent_state <> 'oposicao_exclusao'
 		returning id
 	`, t.CompanyID, t.Name, t.Email, t.Phone, t.City, t.State, t.LinkedInURL, t.Modality, t.Seniority,
 		t.YearsExperience, t.SalaryMin, t.SalaryMax, t.AvailableFrom, t.AvailabilityNote,
 		t.Origin, t.LegalBasis, t.ConsentState, t.Summary,
 		t.EducationDegree, t.EducationInstitution, t.EducationPeriod)
 	if err := row.Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", apperror.BadRequestField("email", publicApplicationBlockedMessage)
+		}
 		return "", err
 	}
 	return id, nil
