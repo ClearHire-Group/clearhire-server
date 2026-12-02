@@ -9,7 +9,7 @@ de verdade vs. o que ainda é esqueleto) está em [`docs/API.md`](docs/API.md).
 
 ## Stack
 
-- Go 1.25, [Fiber v2](https://gofiber.io) (HTTP)
+- Go 1.26.11 (toolchain), [Fiber v2](https://gofiber.io) (HTTP)
 - PostgreSQL via [pgx/v5](https://github.com/jackc/pgx) (sem ORM — SQL explícito nos repositories)
 - [go-playground/validator](https://github.com/go-playground/validator) pra validação de DTO
 - `log/slog` pra log estruturado
@@ -63,9 +63,9 @@ pkg/validator              → validação de DTOs
 migrations/               → schema.sql versionado
 ```
 
-Esta é a estrutura base — os handlers/services/repositories estão como
-esqueleto (assinaturas e contratos, sem lógica de negócio) até a implementação
-de cada domínio começar de fato.
+Os domínios possuem implementação funcional e testes. Busca em linguagem natural,
+perfis similares e notificações continuam pendentes; consulte `docs/API.md` e
+o relatório de auditoria no repositório `clearhire-documents` para limites atuais.
 
 ## Multi-tenancy — a regra que não pode furar
 
@@ -125,7 +125,7 @@ Toda resposta — sucesso ou erro — sai pelo envelope de `pkg/response`
 
 ## Testes
 
-Ainda não existem, mas a convenção é `_test.go` ao lado do arquivo testado
+Os testes seguem a convenção `_test.go` ao lado do arquivo testado
 (`service_test.go`, `repository_test.go`). Como `service.go` só depende da
 *interface* `Repository`, testar regra de negócio não exige banco — um mock
 da interface basta. Testes de `repository.go` que exigem Postgres de verdade
@@ -136,7 +136,8 @@ devem ficar marcados com build tag (`//go:build integration`) pra não travar
 
 ```
 cp .env.example .env    # ajustar DATABASE_URL
-make migrate            # aplica migrations/0001_init.sql
+# Trocar JWT_SECRET e exportar DATABASE_URL no shell antes de migrar.
+make migrate            # aplica todas as migrations pendentes, em ordem
 make run
 ```
 
@@ -146,8 +147,22 @@ make run
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
-| `APP_ENV` | não (default `development`) | `development` \| `production` |
+| `APP_ENV` | não (default `production`) | apenas `development` habilita os comportamentos locais menos restritos |
 | `APP_PORT` | não (default `8080`) | porta HTTP |
 | `DATABASE_URL` | sim | string de conexão do Postgres |
 | `JWT_SECRET` | sim, fora de desenvolvimento | segredo de assinatura dos access tokens |
 | `CORS_ORIGIN` | não (default `http://localhost:4200`) | origem(ns) do frontend autenticado, separadas por vírgula se mais de uma; também usada para montar os links de e-mail de convite/redefinição de senha (ver `internal/factory/factory.go`) |
+
+Use PostgreSQL com pgvector (as migrations também exigem citext e pgcrypto).
+Não há Docker Compose versionado: o Nginx da imagem de frontend espera a API
+no hostname `backend`, porta 8080, na mesma rede Docker. Em desenvolvimento,
+o proxy do Angular aponta para localhost:8080.
+
+Validação: `go test -race ./...`, `go vet ./...`, `go mod verify` e `go build ./...`.
+Os testes `-tags=integration` exigem `AUDIT_DATABASE_URL` apontando exclusivamente
+para um banco local chamado `clearhire_audit`, com as migrations aplicadas.
+Não usam `.env` nem `DATABASE_URL` de produção.
+
+`LLM_PROVIDER=deterministic` não faz chamadas pagas e a análise responde 503.
+Groq habilita extração e análise; Anthropic habilita somente extração. O sender
+de e-mail atual apenas registra a tentativa: SMTP real ainda não foi implementado.

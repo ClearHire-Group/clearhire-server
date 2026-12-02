@@ -10,8 +10,9 @@ envelope (`pkg/response`):
 
 ## Autenticação
 
-A API é multi-tenant: todo endpoint fora de `/auth` e `POST /companies` exige
-um access token válido, enviado como:
+A API é multi-tenant: as rotas protegidas exigem um access token válido,
+enviado como abaixo. São públicas as rotas de `/auth`, `POST /companies` e
+`/public/campaigns/:id` (vaga e candidatura):
 
 ```
 Authorization: Bearer <accessToken>
@@ -19,9 +20,17 @@ Authorization: Bearer <accessToken>
 
 O token carrega `userID`, `companyID` e `role` — é dali que todo dado
 retornado é escopado, nunca de um parâmetro da URL ou do corpo da requisição.
-Token expira em 15 minutos; não existe endpoint de refresh ainda (o
-`refreshToken` devolvido no login é persistido, mas nada troca ele por um
-access token novo por enquanto — ver "Ainda não implementado").
+O access token expira em 15 minutos. O refresh token é opaco, dura até 30 dias e
+fica somente no cookie HttpOnly `refreshToken`, com Path `/api/v1/auth`, SameSite=Lax
+e Secure fora de development. O banco guarda apenas seu hash. Login e refresh
+devolvem somente `accessToken` no corpo; o cliente deve enviar o cookie nas chamadas.
+
+`POST /auth/refresh` rotaciona o refresh token em transação e retorna o novo access token.
+Reusar um refresh revogado responde 401 e revoga todos os refreshes do usuário.
+`POST /auth/logout` revoga o refresh recebido e apaga o cookie, respondendo 200.
+A redefinição de senha também revoga todos os refreshes; JWTs já emitidos podem
+continuar válidos por até 15 minutos. Desativação de usuário é verificada a cada requisição.
+Para navegador, use a mesma origem por proxy, como nos arquivos de configuração do projeto.
 
 ---
 
@@ -70,7 +79,7 @@ documento precisa mudar junto.
 
 ### `POST /auth/login` — autenticar
 
-Público. Devolve um par de tokens.
+Público. Devolve o access token no corpo e o refresh token em cookie HttpOnly.
 
 **Request**
 ```json
@@ -82,8 +91,7 @@ Público. Devolve um par de tokens.
 {
   "success": true,
   "data": {
-    "accessToken": "eyJ...",
-    "refreshToken": "a1b2c3..."
+    "accessToken": "eyJ..."
   }
 }
 ```
